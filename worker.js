@@ -34,6 +34,20 @@ async function load(modelId) {
   loadedId = modelId;
 }
 
+// Large downloads can drop part-way. Files that finished are cached, so a retry only fetches the rest.
+async function loadWithRetry(modelId, attempts = 4) {
+  for (let i = 1; ; i++) {
+    try {
+      return await load(modelId);
+    } catch (err) {
+      const message = String(err?.message || err);
+      if (i >= attempts || !/network|fetch|connection|ERR_/i.test(message)) throw err;
+      self.postMessage({ type: "status", text: `Connection dropped. Retrying (${i} of ${attempts - 1})` });
+      await new Promise((resolve) => setTimeout(resolve, 3000 * i));
+    }
+  }
+}
+
 // One page per inference: lower memory use, and avoids multi-image preprocessing problems.
 async function readPage(page, prompt) {
   const image = await RawImage.fromBlob(page.blob);
@@ -58,7 +72,7 @@ self.onmessage = async ({ data }) => {
   try {
     const t0 = performance.now();
     self.postMessage({ type: "status", text: "Loading the AI model" });
-    await load(data.modelId);
+    await loadWithRetry(data.modelId);
     const loadSeconds = (performance.now() - t0) / 1000;
     const t1 = performance.now();
     const outputs = [];
